@@ -1,4 +1,4 @@
-# IMDA - Despliegue Automatizado de Servicios en Proxmox VE
+# Despliegue de Servicios en Proxmox VE
 
 Colección de scripts en Bash diseñada para aprovisionar y desplegar contenedores LXC sin privilegios sobre almacenamiento ZFS en Proxmox VE de forma interactiva, modular y reproducible.
 
@@ -45,4 +45,4 @@ Para incorporar un nuevo instalador sin modificar `menu.sh`:
 
 ## Licencia
 
-Este proyecto se distribuye bajo la **Licencia MIT**
+Este proyecto está mantenido por la Ilustre Municipalidad de Diego de Almagro (IMDA) y se distribuye bajo la **Licencia MIT**
