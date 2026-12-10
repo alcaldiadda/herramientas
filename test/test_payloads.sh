@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Pruebas de los payloads que se ejecutan dentro del contenedor (setup/*.sh).
+#
+#   bash test/test_payloads.sh
+
+RAIZ_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+fallos=0
+comprobar() {
+    if [[ "$2" == "$3" ]]; then
+        printf '  ok   %-54s -> %s\n' "$1" "$3"
+    else
+        printf '  FAIL %-54s -> %s (esperado: %s)\n' "$1" "$3" "$2"
+        fallos=$((fallos + 1))
+    fi
+}
+
+echo "Los payloads instalan sus herramientas antes de usarlas"
+for payload in "${RAIZ_REPO}"/setup/nginx.sh "${RAIZ_REPO}"/setup/crossdesk.sh; do
+    nombre="$(basename "$payload")"
+
+    linea_instalar=$(grep -n 'instalar_docker' "$payload" | head -n 1 | cut -d: -f1)
+    comprobar "${nombre}: llama a instalar_docker" "1" "$([[ -n "$linea_instalar" ]] && echo 1 || echo 0)"
+
+    linea_curl=$(grep -nE '(^|[^_[:alnum:]])curl[[:space:]]' "$payload" | head -n 1 | cut -d: -f1)
+    if [[ -n "$linea_curl" ]]; then
+        comprobar "${nombre}: usa curl después de instalar_docker" \
+            "1" "$([[ "$linea_curl" -gt "$linea_instalar" ]] && echo 1 || echo 0)"
+    else
+        comprobar "${nombre}: no usa curl directamente" "sin curl" "sin curl"
+    fi
+
+    linea_openssl=$(grep -nE '(^|[^_[:alnum:]])openssl[[:space:]]' "$payload" | head -n 1 | cut -d: -f1)
+    if [[ -n "$linea_openssl" ]]; then
+        comprobar "${nombre}: usa openssl después de instalar_docker" \
+            "1" "$([[ "$linea_openssl" -gt "$linea_instalar" ]] && echo 1 || echo 0)"
+    else
+        comprobar "${nombre}: no usa openssl directamente" "sin openssl" "sin openssl"
+    fi
+
+    comprobar "${nombre}: comprueba la librería común" \
+        "1" "$(grep -q 'declare -F' "$payload" && echo 1 || echo 0)"
+    comprobar "${nombre}: carga la configuración con 'set -a'" \
+        "1" "$(grep -q 'set -a' "$payload" && echo 1 || echo 0)"
+done
+
+echo
+echo "La librería común instala las herramientas que usan los payloads"
+comun="${RAIZ_REPO}/setup/_comun.sh"
+comprobar "instalar_docker instala curl y ca-certificates" \
+    "1" "$(grep -q 'curl ca-certificates' "$comun" && echo 1 || echo 0)"
+comprobar "instalar_docker acepta paquetes adicionales" \
+    "1" "$(grep -q '"\$@"' "$comun" && echo 1 || echo 0)"
+comprobar "configurar_env no usa sed (evita & y |)" \
+    "0" "$(grep -q 'sed -i' "$comun" && echo 1 || echo 0)"
+
+echo
+if (( fallos == 0 )); then
+    echo "test_payloads.sh: todo correcto."
+else
+    echo "test_payloads.sh: ${fallos} fallo(s)."
+    exit 1
+fi

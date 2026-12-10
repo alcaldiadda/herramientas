@@ -3,11 +3,13 @@
 # El archivo se copia al contenedor con `pct push` y el payload lo carga.
 
 # Instala Docker Engine y el plugin de compose a partir del script oficial.
+# Se pueden pasar paquetes adicionales (por ejemplo "openssl").
+#   instalar_docker [paquete extra...]
 instalar_docker() {
     echo "[docker] Instalando Docker Engine y el plugin compose..."
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
-    apt-get install -y -qq --no-install-recommends curl ca-certificates
+    apt-get install -y -qq --no-install-recommends curl ca-certificates "$@"
     curl -fsSL https://get.docker.com | sh
 }
 

@@ -34,19 +34,18 @@ IP_INTERNA="${CROSSDESK_IP:?falta CROSSDESK_IP}"
 IP_EXTERNA="${CROSSDESK_IP_EXTERNA:?falta CROSSDESK_IP_EXTERNA}"
 RELEASES="https://github.com/kunkundi/crossdesk-server/releases/latest/download"
 
-echo "[1/4] Preparando ${BASE}"
+echo "[1/5] Preparando ${BASE}"
 mkdir -p "${BASE}/data" "${BASE}/logs"
 cd "${BASE}"
 
-echo "[2/4] Descargando compose.yaml y env.example"
+echo "[2/5] Instalando Docker y las herramientas necesarias (curl, openssl)"
+instalar_docker openssl
+
+echo "[3/5] Descargando compose.yaml y env.example"
 curl -fsSLO "${RELEASES}/compose.yaml"
 curl -fsSLO "${RELEASES}/env.example"
 
-echo "[3/4] Configurando el .env"
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y -qq --no-install-recommends openssl
-
+echo "[4/5] Configurando el .env"
 cp env.example .env
 configurar_env .env "EXTERNAL_IP" "${IP_EXTERNA}"
 configurar_env .env "INTERNAL_IP" "${IP_INTERNA}"
@@ -57,9 +56,7 @@ configurar_env .env "COTURN_STATELESS_NONCE_SECRET" "$(openssl rand -hex 32)"
 configurar_env .env "CROSSDESK_DATA_DIR" "${BASE}/data"
 configurar_env .env "CROSSDESK_LOG_DIR" "${BASE}/logs"
 
-echo "[4/4] Instalando Docker"
-instalar_docker
-
+echo "[5/5] Levantando el servicio"
 docker compose config -q
 docker compose pull
 docker compose up -d
