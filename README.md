@@ -7,6 +7,8 @@ Colección de scripts en Bash diseñada para aprovisionar y desplegar contenedor
 ```text
 scripts/
 ├── menu.sh               # Lanzador dinámico con detección automática de servicios
+├── lib/
+│   └── red.sh            # Validación y normalización de los datos de red
 └── servicios/
     └── *.sh              # script que isntalará el servicio
 ```
@@ -30,6 +32,22 @@ scripts/
    ```
 
 3. Selecciona el servicio que deseas desplegar y completa los parámetros de red solicitados (CTID, IP estática interna, puerta de enlace y dominio/IP externa).
+
+## Parámetros de red
+
+La IP interna se indica en notación **CIDR**: `IP/PREFIJO` (ej. `192.168.1.51/24`), también
+se admite `dhcp`. Proxmox rechaza el valor `ip=` si no viene en ese formato:
+
+```
+400 Parameter verification failed.
+net0: invalid format - format error
+net0.ip: invalid format - value does not look like a valid ipv4 network configuration
+```
+
+Si se escribe una IP sin máscara, `lib/red.sh` la normaliza usando el prefijo configurado en el
+puente; si el valor es irrecoverable, el script lo explica y vuelve a pedir la IP en lugar de
+fallar en `pct create`. La puerta de enlace se indica como IPv4 simple (sin máscara) y el script
+verifica que el puente indicado exista en el nodo.
 
 ## Agregar nuevos servicios
 
