@@ -137,7 +137,8 @@ case "$sub" in
             set +a
             for variable in NPM_BASE_DIR NPM_IMAGEN NPM_MEMORIA_CONTAINER \
                            NPM_ADMIN_EMAIL NPM_ADMIN_PASSWORD \
-                           CROSSDESK_BASE_DIR CROSSDESK_IP CROSSDESK_IP_EXTERNA; do
+                           CROSSDESK_BASE_DIR CROSSDESK_IP CROSSDESK_IP_EXTERNA \
+                           CROSSDESK_ADMIN_USER CROSSDESK_ADMIN_PASSWORD CROSSDESK_ADMIN_BIND; do
                 [ -n "${!variable:-}" ] && echo "CONFIG ${variable}=${!variable}" >> "$LOG"
             done
             exit 0
@@ -200,9 +201,9 @@ comprobar "se muestra una contraseña generada" \
     "1" "$(grep -cE 'Contraseña: [0-9a-f]{20}$' "$SALIDA")"
 
 echo
-echo "=== crossdesk.sh con una IP externa válida ==="
+echo "=== crossdesk.sh con una dirección de clientes válida ==="
 ejecutar_servicio crossdesk.sh "" "192.168.1.50/24" "192.168.1.1" "203.0.113.10" "" "s"
-comprobar "la IP externa llega al payload" \
+comprobar "la dirección de clientes llega al payload" \
     "1" "$(grep -c 'CONFIG CROSSDESK_IP_EXTERNA=203.0.113.10' "$LOG")"
 comprobar "la IP interna real se pasó al payload" \
     "1" "$(grep -c 'CONFIG CROSSDESK_IP=192.168.1.51' "$LOG")"
@@ -210,13 +211,19 @@ comprobar "el contenedor se creó" "1" "$(grep -c '^CREATE' "$LOG")"
 comprobar "el payload se copió al contenedor" "1" "$(grep -c 'PUSH .*setup/crossdesk.sh -> /root/setup.sh' "$LOG")"
 
 echo
-echo "=== crossdesk.sh con una IP externa maliciosa (debe rechazarse) ==="
+echo "=== crossdesk.sh con una dirección de clientes maliciosa (debe rechazarse) ==="
 ejecutar_servicio crossdesk.sh "" "192.168.1.50/24" "192.168.1.1" \
     "x'; touch ${CONTENEDOR_FAKE}/inyectado; echo '" "" "s"
 comprobar "el contenedor NO se creó (la entrada se rechazó)" \
     "0" "$(grep -c '^CREATE' "$LOG")"
 comprobar "el payload no ejecutó el intento de inyección" \
     "0" "$(ls "${CONTENEDOR_FAKE}/inyectado" 2>/dev/null | wc -l)"
+
+echo
+echo "=== crossdesk.sh con un dominio como dirección (debe rechazarse) ==="
+ejecutar_servicio crossdesk.sh "" "192.168.1.50/24" "192.168.1.1" "example.com" "" "s"
+comprobar "el contenedor NO se creó (un dominio no sirve para el certificado)" \
+    "0" "$(grep -c '^CREATE' "$LOG")"
 
 echo
 if (( fallos == 0 )); then

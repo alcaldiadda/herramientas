@@ -65,6 +65,16 @@ comprobar "el payload protege el compose.yaml con la contraseña" \
     "1" "$(grep -q 'chmod 600 compose.yaml' "$nginx_payload" && echo 1 || echo 0)"
 
 echo
+echo "El payload de CrossDesk levanta la pila como espera el fabricante"
+crossdesk_payload="${RAIZ_REPO}/setup/crossdesk.sh"
+comprobar "no modifica el compose.yaml de la release" \
+    "0" "$(grep -c 'compose.override.yaml' "$crossdesk_payload")"
+comprobar "descarga la imagen sin construirla" \
+    "1" "$(grep -q 'up -d --no-build' "$crossdesk_payload" && echo 1 || echo 0)"
+comprobar "instala las herramientas que usa" \
+    "1" "$(grep -q 'instalar_docker openssl' "$crossdesk_payload" && echo 1 || echo 0)"
+
+echo
 echo "Ningún script anuncia credenciales que no existen"
 comprobar "'changeme' no aparece en el código" \
     "0" "$(grep -rl 'changeme' "${RAIZ_REPO}/servicios" "${RAIZ_REPO}/setup" "${RAIZ_REPO}/lib" 2>/dev/null | wc -l)"

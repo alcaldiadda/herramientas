@@ -58,8 +58,8 @@ configurar_env .env "CROSSDESK_LOG_DIR" "${BASE}/logs"
 
 echo "[5/5] Levantando el servicio"
 docker compose config -q
-docker compose pull
-docker compose up -d
+docker compose pull --policy missing
+docker compose up -d --no-build
 
 if esperar_puerto 127.0.0.1 "${CROSSDESK_SERVER_PORT:-9099}" 30; then
     echo "El servidor CrossDesk ya responde."

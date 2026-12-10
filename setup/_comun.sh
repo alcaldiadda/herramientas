@@ -13,12 +13,13 @@ instalar_docker() {
     curl -fsSL https://get.docker.com | sh
 }
 
-# Espera a que un puerto HTTP responda.
+# Espera a que un puerto HTTP(S) responda.
 #   esperar_puerto <host> <puerto> [intentos]
 esperar_puerto() {
-    local host="$1" puerto="$2" intentos="${3:-30}" i
+    local host="$1" puerto="${2:-}" intentos="${3:-30}" i
     for (( i = 1; i <= intentos; i++ )); do
-        if curl -s -o /dev/null --max-time 3 "http://${host}:${puerto}/"; then
+        if curl -sk -o /dev/null --max-time 3 "https://${host}:${puerto}/" ||
+            curl -s -o /dev/null --max-time 3 "http://${host}:${puerto}/"; then
             return 0
         fi
         sleep 2

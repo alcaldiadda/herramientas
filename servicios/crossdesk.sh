@@ -36,11 +36,16 @@ fi
 
 IP_CON_MASCARA=$(preguntar_ip_interna)
 GATEWAY=$(preguntar_gateway)
+
+# El certificado y coturn necesitan una IPv4 (nada de nombres de dominio):
+# el SAN del certificado es 'IP:<direccion>' y coturn la usa en --external-ip.
+IP_SUGERIDA="${IP_CON_MASCARA%%/*}"
 IP_EXTERNA=$(preguntar_con_validador \
-    "IP pública o dominio externo para CrossDesk: " \
-    "" \
-    es_ip_o_dominio \
-    "Debe ser una IPv4 o un nombre de dominio.")
+    "Dirección que usarán los clientes (IPv4) [${IP_SUGERIDA}]: " \
+    "${IP_SUGERIDA}" \
+    validar_ipv4 \
+    "Debe ser una IPv4: el certificado autofirmado la usa como SAN y coturn la necesita como dirección.")
+
 STORAGE_ZFS=$(preguntar_storage "datapool")
 
 pveam update >/dev/null 2>&1 ||
@@ -54,7 +59,7 @@ fi
 mostrar_resumen \
     "CTID: ${CTID} | Hostname: ${HOSTNAME_CT} | Storage: ${STORAGE_ZFS}" \
     "Red interna: ${IP_CON_MASCARA} (GW: ${GATEWAY}) | Puente: ${PUENTE_RED}" \
-    "Dirección externa: ${IP_EXTERNA}" \
+    "Dirección de los clientes: ${IP_EXTERNA}" \
     "Plantilla: ${PLANTILLA_NOMBRE} (${ARQUITECTURA}) | ${DISCO_GB} GB | ${RAM_MB} MB | ${CORES} vCPU"
 
 if ! confirmar_despliegue; then
@@ -90,5 +95,6 @@ ejecutar_payload "$CTID" "${RUTA_BASE}/setup/crossdesk.sh" "$CONFIG_LOCAL" \
 
 echo ""
 echo "Despliegue completado en el contenedor ${CTID} (${IP_INTERNA})."
-echo "Certificado raíz disponible en: ${BASE_DIR}/data/certs/crossdesk.cn_root.crt"
+echo "Señalización: ${IP_EXTERNA}:9099 | TURN: ${IP_EXTERNA}:3478"
+echo "Certificado raíz para los clientes: ${BASE_DIR}/data/certs/api.crossdesk.cn_root.crt"
 echo "Contraseña de root del contenedor: ${PASSWORD_CT}"
