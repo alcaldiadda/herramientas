@@ -125,6 +125,22 @@ validar_email() {
     [[ "$correo" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]
 }
 
+# Valida un rango de direcciones: una IP, un rango CIDR (IP/prefijo) o un
+# rango IP-IP, como los que acepta coturn en --allowed-peer-ip.
+validar_cidr() {
+    local valor="${1:-}"
+    [[ "$valor" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(/[0-9]{1,2}|-[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})?$ ]]
+}
+
+# Validador tolerante: acepta el valor vacío (la opción es opcional).
+es_cidr_o_vacio() {
+    local valor="${1:-}"
+    if [[ -z "$valor" ]]; then
+        return 0
+    fi
+    validar_cidr "$valor"
+}
+
 # Validador: una IPv4 o un nombre de dominio.
 es_ip_o_dominio() {
     local valor="${1:-}"

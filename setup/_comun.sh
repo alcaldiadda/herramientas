@@ -27,6 +27,32 @@ esperar_puerto() {
     return 1
 }
 
+# Convierte un rango CIDR (IP/prefijo) al formato inicio-fin que acepta
+# coturn en --allowed-peer-ip. Un rango IP-IP o una IP simple se devuelve
+# tal cual.
+#   rango_cidr 192.168.1.0/24  ->  192.168.1.0-192.168.1.255
+rango_cidr() {
+    local valor="${1:-}" ip prefijo o1 o2 o3 o4 mascara red fin numero
+    if [[ "$valor" != */* ]]; then
+        echo "$valor"
+        return 0
+    fi
+    ip="${valor%%/*}"
+    prefijo="${valor##*/}"
+    IFS=. read -r o1 o2 o3 o4 <<< "$ip"
+    if (( prefijo < 0 || prefijo > 32 )); then
+        echo "$valor"
+        return 0
+    fi
+    numero=$(( (o1 << 24) | (o2 << 16) | (o3 << 8) | o4 ))
+    mascara=$(( (0xFFFFFFFF << (32 - prefijo)) & 0xFFFFFFFF ))
+    red=$(( numero & mascara ))
+    fin=$(( red | (mascara ^ 0xFFFFFFFF) ))
+    printf '%d.%d.%d.%d-%d.%d.%d.%d' \
+        $(( (red >> 24) & 255 )) $(( (red >> 16) & 255 )) $(( (red >> 8) & 255 )) $(( red & 255 )) \
+        $(( (fin >> 24) & 255 )) $(( (fin >> 16) & 255 )) $(( (fin >> 8) & 255 )) $(( fin & 255 ))
+}
+
 # Actualiza o agrega una clave en un archivo .env sin romper los valores que
 # contienen '|', '&' o barras invertidas.
 #   configurar_env <archivo> <clave> <valor>

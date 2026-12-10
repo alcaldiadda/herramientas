@@ -67,12 +67,31 @@ comprobar "el payload protege el compose.yaml con la contraseña" \
 echo
 echo "El payload de CrossDesk levanta la pila como espera el fabricante"
 crossdesk_payload="${RAIZ_REPO}/setup/crossdesk.sh"
-comprobar "no modifica el compose.yaml de la release" \
-    "0" "$(grep -c 'compose.override.yaml' "$crossdesk_payload")"
+comprobar "no reescribe el compose.yaml de la release" \
+    "0" "$(grep -cE '> *"?compose\.yaml' "$crossdesk_payload")"
+comprobar "las diferencias van en un override" \
+    "1" "$(grep -q 'compose.override.yaml' "$crossdesk_payload" && echo 1 || echo 0)"
 comprobar "descarga la imagen sin construirla" \
     "1" "$(grep -q 'up -d --no-build' "$crossdesk_payload" && echo 1 || echo 0)"
 comprobar "instala las herramientas que usa" \
     "1" "$(grep -q 'instalar_docker openssl' "$crossdesk_payload" && echo 1 || echo 0)"
+
+echo
+echo "El rango de clientes autorizados se pasa a coturn"
+linea_permitidos=$(grep -n 'allowed-peer-ip' "$crossdesk_payload" | head -n 1 | cut -d: -f1)
+linea_comando=$(grep -n 'en_command && /\^      - /' "$crossdesk_payload" | head -n 1 | cut -d: -f1)
+comprobar "--allowed-peer-ip se escribe antes del resto del comando" \
+    "1" "$([[ -n "$linea_permitidos" && -n "$linea_comando" && "$linea_permitidos" -lt "$linea_comando" ]] && echo 1 || echo 0)"
+comprobar "el payload convierte el CIDR al formato inicio-fin" \
+    "1" "$(grep -q 'rango_cidr' "$crossdesk_payload" && echo 1 || echo 0)"
+
+comun_payload="${RAIZ_REPO}/setup/_comun.sh"
+comprobar "192.168.1.0/24 se convierte en 192.168.1.0-192.168.1.255" \
+    "192.168.1.0-192.168.1.255" \
+    "$(bash -c "source '${comun_payload}'; rango_cidr 192.168.1.0/24")"
+comprobar "un rango IP-IP se deja tal cual" \
+    "10.0.0.1-10.0.0.5" \
+    "$(bash -c "source '${comun_payload}'; rango_cidr 10.0.0.1-10.0.0.5")"
 
 echo
 echo "Ningún script anuncia credenciales que no existen"
