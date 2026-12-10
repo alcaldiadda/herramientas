@@ -13,6 +13,8 @@
 # Una IP suelta (192.168.1.51) o una máscara punteada (192.168.1.51/255.255.255.0)
 # son rechazadas. La gateway, en cambio, es una IPv4 simple, sin máscara.
 
+# --- Validación de direcciones ---------------------------------------------
+
 # Valida que el argumento sea una dirección IPv4 (sin máscara).
 validar_ipv4() {
     local ip="${1:-}" octeto
@@ -32,6 +34,8 @@ validar_prefijo() {
     (( prefijo >= 8 && prefijo <= 32 )) || return 1
     return 0
 }
+
+# --- Datos del host --------------------------------------------------------
 
 # Devuelve el prefijo configurado en el puente indicado (/24 si no se puede deducir).
 prefijo_del_puente() {
@@ -62,10 +66,23 @@ gateway_por_puente() {
     echo "$gateway"
 }
 
+# Devuelve el resolver del host; si es local (systemd-resolved) usa 1.1.1.1,
+# porque un 127.x no es alcanzable desde el contenedor.
+dns_del_host() {
+    local dns
+    dns=$(awk '/^nameserver/ {print $2; exit}' /etc/resolv.conf 2>/dev/null || true)
+    if [[ -z "$dns" || "$dns" == 127.* ]]; then
+        dns="1.1.1.1"
+    fi
+    echo "$dns"
+}
+
+# --- Normalización ---------------------------------------------------------
+
 # Normaliza lo que el usuario tecleó a un valor que Proxmox acepta:
 # "IP/PREFIJO" o "dhcp". Devuelve 1 si la entrada no es utilizable.
 normalizar_ip() {
-    local entrada="${1:-}" puente="${2:-}" ip prefijo
+    local entrada="${1:-}" puente="${2:-${PUENTE_RED:-}}" ip prefijo
     case "$entrada" in
         dhcp|DHCP) echo "dhcp"; return 0 ;;
     esac
@@ -81,17 +98,51 @@ normalizar_ip() {
     echo "${ip}/${prefijo}"
 }
 
+# Transformador para preguntar_con_validador: usa el puente global PUENTE_RED.
+normalizar_ip_bridge() {
+    normalizar_ip "${1:-}" "${PUENTE_RED:-}"
+}
+
+# Transformador para la gateway: Proxmox no admite máscara en el campo gw.
+quitar_mascara() {
+    local valor="${1:-}"
+    if [[ "$valor" == */* ]]; then
+        echo "Aviso: se descarta la máscara de la puerta de enlace." >&2
+        valor="${valor%%/*}"
+    fi
+    echo "$valor"
+}
+
+# Valida un nombre de dominio (con subdominios opcionales).
+validar_dominio() {
+    local dominio="${1:-}"
+    [[ "$dominio" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$ ]]
+}
+
+# Validador: una IPv4 o un nombre de dominio.
+es_ip_o_dominio() {
+    local valor="${1:-}"
+    validar_ipv4 "$valor" && return 0
+    validar_dominio "$valor"
+}
+
+# --- Comprobaciones --------------------------------------------------------
+
 # Comprueba que el puente exista en el nodo y, si no, informa de los disponibles.
 validar_puente() {
-    local puente="${1:-}" disponibles
-    if [[ -d "/sys/class/net/${puente}" ]]; then
+    local puente="${1:-}" disponibles=""
+    if ip link show dev "$puente" >/dev/null 2>&1; then
+        if [[ ! -d "/sys/class/net/${puente}/bridge" ]]; then
+            echo "Aviso: '${puente}' existe pero no es un puente de Linux." >&2
+        fi
         return 0
     fi
-    disponibles=$(for iface in /sys/class/net/*; do
-        [[ -d "${iface}/bridge" ]] && basename "$iface"
-    done | tr '\n' ' ')
+    for iface in /sys/class/net/*/; do
+        [[ -d "${iface}bridge" ]] || continue
+        disponibles+="$(basename "${iface}") "
+    done
     echo "Error: el puente '${puente}' no existe en este nodo." >&2
-    if [[ -n "${disponibles// /}" ]]; then
+    if [[ -n "$disponibles" ]]; then
         echo "Puentes disponibles: ${disponibles}" >&2
     fi
     return 1
@@ -101,41 +152,73 @@ validar_puente() {
 advertir_red() {
     local ip="${1:-}" puente="${2:-}"
     [[ -n "$ip" && "$ip" != "dhcp" ]] || return 0
-    if ! ip -4 route get "$ip" 2>/dev/null | grep -q "dev ${puente}\b"; then
+    if ! ip -4 route get "$ip" 2>/dev/null | grep -q "dev ${puente}[[:space:]]"; then
         echo "Aviso: la IP ${ip} no es alcanzable por el puente ${puente}." >&2
     fi
     return 0
 }
 
-# Solicita la IP interna del contenedor y la devuelve normalizada (IP/PREFIJO o dhcp).
-preguntar_ip_interna() {
-    local puente="${1:-}" entrada
+# --- Preguntas al usuario --------------------------------------------------
+
+# Pregunta un valor y lo revalida hasta que sea válido.
+#   preguntar_con_validador <prompt> <defecto> <validador> [mensaje] [transformador]
+# El validador recibe el valor y devuelve 0 si es válido. El transformador
+# (opcional) normaliza el valor antes de validarlo.
+preguntar_con_validador() {
+    local prompt="${1:-}" defecto="${2:-}" validador="${3:-}" mensaje="${4:-}"
+    local transformador="${5:-}" valor salida
     while true; do
-        read -rp "IP interna estática con máscara (ej. 192.168.1.51/24, o 'dhcp'): " entrada
-        if ip_normalizada=$(normalizar_ip "$entrada" "$puente"); then
-            advertir_red "$ip_normalizada" "$puente"
-            echo "$ip_normalizada"
+        if ! read -rp "$prompt" valor; then
+            echo "Error: no se pudo leer la entrada (fin del flujo)." >&2
+            return 1
+        fi
+        valor="${valor:-$defecto}"
+        if [[ -n "$transformador" ]]; then
+            salida="$("$transformador" "$valor")" || salida=""
+        else
+            salida="$valor"
+        fi
+        if [[ -n "$salida" ]] && "$validador" "$salida" >/dev/null 2>&1; then
+            echo "$salida"
             return 0
         fi
-        echo "Error: '${entrada}' no es válido." >&2
-        echo "       Use una IPv4 con máscara (IP/PREFIJO, prefijo entre 8 y 32) o 'dhcp'." >&2
+        echo "Error: '${valor}' no es válido." >&2
+        if [[ -n "$mensaje" ]]; then
+            echo "$mensaje" >&2
+        fi
     done
 }
 
-# Solicita la puerta de enlace y la devuelve como IPv4 simple (Proxmox no admite máscara aquí).
+# Validador de la IP interna: "dhcp" o IP/PREFIJO con prefijo entre 8 y 32.
+es_ip_interna() {
+    local valor="${1:-}" ip prefijo
+    [[ "$valor" == "dhcp" ]] && return 0
+    ip="${valor%%/*}"
+    prefijo="${valor##*/}"
+    validar_ipv4 "$ip" || return 1
+    validar_prefijo "$prefijo" || return 1
+    return 0
+}
+
+# Solicita la IP interna del contenedor y la devuelve normalizada (IP/PREFIJO o dhcp).
+preguntar_ip_interna() {
+    local valor
+    valor=$(preguntar_con_validador \
+        "IP interna estática con máscara (ej. 192.168.1.51/24, o 'dhcp'): " \
+        "" \
+        es_ip_interna \
+        "Debe ser una IPv4 con máscara (IP/PREFIJO, prefijo entre 8 y 32) o 'dhcp'." \
+        normalizar_ip_bridge)
+    advertir_red "$valor" "${PUENTE_RED:-}"
+    echo "$valor"
+}
+
+# Solicita la puerta de enlace y la devuelve como IPv4 simple.
 preguntar_gateway() {
-    local entrada
-    while true; do
-        read -rp "Puerta de enlace / Gateway [${GATEWAY_SUGERIDO:-}]: " entrada
-        entrada="${entrada:-$GATEWAY_SUGERIDO}"
-        if [[ "$entrada" == */* ]]; then
-            echo "Aviso: se descarta la máscara de la puerta de enlace." >&2
-            entrada="${entrada%%/*}"
-        fi
-        if validar_ipv4 "$entrada"; then
-            echo "$entrada"
-            return 0
-        fi
-        echo "Error: '${entrada}' no es una IPv4 válida." >&2
-    done
+    preguntar_con_validador \
+        "Puerta de enlace / Gateway [${GATEWAY_SUGERIDO:-}]: " \
+        "${GATEWAY_SUGERIDO:-}" \
+        validar_ipv4 \
+        "Debe ser una IPv4 simple, por ejemplo 192.168.1.1." \
+        quitar_mascara
 }

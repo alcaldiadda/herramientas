@@ -5,13 +5,12 @@ fi
 
 set -euo pipefail
 
-if [[ "$EUID" -ne 0 ]]; then
-  echo "Este script debe ejecutarse como root en el host Proxmox."
-  exit 1
-fi
+# shellcheck source=lib/proxmox.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/proxmox.sh"
 
-DIRECTORIO_BASE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DIRECTORIO_SERVICIOS="${DIRECTORIO_BASE}/servicios"
+exigir_root
+
+DIRECTORIO_SERVICIOS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/servicios"
 
 mkdir -p "$DIRECTORIO_SERVICIOS"
 
@@ -22,19 +21,24 @@ if [[ ${#RUTAS_SCRIPTS[@]} -eq 0 ]]; then
   exit 1
 fi
 
+# Los metadatos se leen tal cual están: el menu no modifica los archivos del repo.
 NOMBRES_MOSTRAR=()
+DESCRIPCIONES_MOSTRAR=()
 for ruta in "${RUTAS_SCRIPTS[@]}"; do
-  sed -i 's/\r$//' "$ruta"
-  titulo=$(grep -m 1 "^# @nombre:" "$ruta" | sed 's/^# @nombre:[[:space:]]*//' || true)
+  titulo=$(grep -m 1 "^# @nombre:" "$ruta" | tr -d '\r' | sed 's/^# @nombre:[[:space:]]*//' || true)
+  descripcion=$(grep -m 1 "^# @descripcion:" "$ruta" | tr -d '\r' | sed 's/^# @descripcion:[[:space:]]*//' || true)
   if [[ -z "$titulo" ]]; then
     titulo="$(basename "$ruta")"
   fi
   NOMBRES_MOSTRAR+=("$titulo")
+  DESCRIPCIONES_MOSTRAR+=("$descripcion")
 done
 
-clear
+if [[ -t 1 ]]; then
+  clear
+fi
 cat << 'EOF'
-██╗███╗   ███╗██████╗  █████╗ 
+██╗███╗   ███╗██████╗  █████╗
 ██║████╗ ████║██╔══██╗██╔══██╗
 ██║██╔████╔██║██║  ██║███████║
 ██║██║╚██╔╝██║██║  ██║██╔══██║
@@ -50,6 +54,9 @@ echo ""
 
 for i in "${!NOMBRES_MOSTRAR[@]}"; do
   printf "  %d) %s\n" "$((i + 1))" "${NOMBRES_MOSTRAR[$i]}"
+  if [[ -n "${DESCRIPCIONES_MOSTRAR[$i]}" ]]; then
+    printf "     %s\n" "${DESCRIPCIONES_MOSTRAR[$i]}"
+  fi
 done
 echo "  0) Salir"
 echo ""
@@ -66,5 +73,5 @@ if ! [[ "$OPCION" =~ ^[0-9]+$ ]] || (( OPCION < 1 || OPCION > ${#RUTAS_SCRIPTS[@
 fi
 
 SCRIPT_SELECCIONADO="${RUTAS_SCRIPTS[$((OPCION - 1))]}"
-chmod +x "$SCRIPT_SELECCIONADO"
+[[ -x "$SCRIPT_SELECCIONADO" ]] || chmod +x "$SCRIPT_SELECCIONADO"
 exec "$SCRIPT_SELECCIONADO"

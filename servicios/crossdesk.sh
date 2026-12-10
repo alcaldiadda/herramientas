@@ -1,149 +1,94 @@
 #!/usr/bin/env bash
 # @nombre: CrossDesk - Software de administración remota
+# @descripcion: Administración remota de equipos (escritorio, terminal y archivos) sobre Docker.
 
 set -euo pipefail
 
-if [[ "$EUID" -ne 0 ]]; then
-  echo "Este script debe ejecutarse como root en el host Proxmox."
-  exit 1
-fi
+# shellcheck source=../lib/proxmox.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/proxmox.sh"
 
-RUTA_BASE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# shellcheck source=../lib/red.sh
-source "${RUTA_BASE}/lib/red.sh"
+exigir_root
+exigir_proxmox
 
 PUENTE_RED="vmbr0"
+HOSTNAME_CT="crossdesk"
+BASE_DIR="/opt/crossdesk"
+DISCO_GB="30"
+RAM_MB="4096"
+CORES="2"
+STORAGE_PLANTILLA="local"
 
 CTID_SUGERIDO=$(pvesh get /cluster/nextid 2>/dev/null || echo "100")
 GATEWAY_SUGERIDO=$(gateway_por_puente "$PUENTE_RED")
+DNS_SUGERIDO=$(dns_del_host)
+
+banner "Configuración de despliegue de CrossDesk en Proxmox"
 
 if ! validar_puente "$PUENTE_RED"; then
-  exit 1
+    exit 1
 fi
 
-echo "=== Configuración de despliegue de CrossDesk en Proxmox ==="
-
-read -rp "ID del contenedor LXC [${CTID_SUGERIDO}]: " CTID
-CTID="${CTID:-$CTID_SUGERIDO}"
-
-if pct status "$CTID" &> /dev/null; then
-  echo "Error: El contenedor $CTID ya existe."
-  exit 1
+CTID=$(preguntar_ctid "$CTID_SUGERIDO")
+if pct status "$CTID" &>/dev/null; then
+    echo "Error: el contenedor ${CTID} ya existe."
+    exit 1
 fi
 
-IP_CON_MASCARA=$(preguntar_ip_interna "$PUENTE_RED")
+IP_CON_MASCARA=$(preguntar_ip_interna)
 GATEWAY=$(preguntar_gateway)
+IP_EXTERNA=$(preguntar_con_validador \
+    "IP pública o dominio externo para CrossDesk: " \
+    "" \
+    es_ip_o_dominio \
+    "Debe ser una IPv4 o un nombre de dominio.")
+STORAGE_ZFS=$(preguntar_storage "datapool")
 
-while [[ -z "${IP_EXTERNA:-}" ]]; do
-  read -rp "IP pública o dominio externo para CrossDesk: " IP_EXTERNA
-done
-
-read -rp "Nombre del pool ZFS destino [datapool]: " STORAGE_ZFS
-STORAGE_ZFS="${STORAGE_ZFS:-datapool}"
-
-echo ""
-echo "Resumen:"
-echo "  CTID: ${CTID} | Storage: ${STORAGE_ZFS}"
-echo "  Red interna: ${IP_CON_MASCARA} (GW: ${GATEWAY}) | Puente: ${PUENTE_RED}"
-echo "  Dirección externa: ${IP_EXTERNA}"
-read -rp "¿Continuar con la creación e instalación? (s/N): " CONFIRMAR
-if [[ ! "$CONFIRMAR" =~ ^[sS]$ ]]; then
-  echo "Operación cancelada."
-  exit 0
-fi
-
-HOSTNAME_CT="crossdesk"
-STORAGE_PLANTILLA="local"
-DISCO_GB="16"
-RAM_MB="2048"
-CORES="2"
-DIRECTORIO_BASE="/opt/crossdesk"
-
-pveam update > /dev/null
+pveam update >/dev/null 2>&1 ||
+    echo "Aviso: no se pudo actualizar el índice de plantillas; se usa el local."
 ARQUITECTURA=$(dpkg --print-architecture)
-PLANTILLA_NOMBRE=$(pveam available --section system | awk -v arch="$ARQUITECTURA" '$3 == arch && /debian-13-standard/ {print $2}' | sort -V | tail -n 1)
-
-if [[ -z "$PLANTILLA_NOMBRE" ]]; then
-  PLANTILLA_NOMBRE=$(pveam available --section system | awk -v arch="$ARQUITECTURA" '$3 == arch && /debian-12-standard/ {print $2}' | sort -V | tail -n 1)
+if ! PLANTILLA_NOMBRE=$(elegir_plantilla "$ARQUITECTURA"); then
+    echo "Error: no hay plantillas del sistema para la arquitectura ${ARQUITECTURA}."
+    exit 1
 fi
 
-if [[ -z "$PLANTILLA_NOMBRE" ]]; then
-  echo "Aviso: no hay plantilla Debian 13/12 para la arquitectura ${ARQUITECTURA}, se usa la última disponible."
-  PLANTILLA_NOMBRE=$(pveam available --section system | awk -v arch="$ARQUITECTURA" '$3 == arch {print $2}' | sort -V | tail -n 1)
+mostrar_resumen \
+    "CTID: ${CTID} | Hostname: ${HOSTNAME_CT} | Storage: ${STORAGE_ZFS}" \
+    "Red interna: ${IP_CON_MASCARA} (GW: ${GATEWAY}) | Puente: ${PUENTE_RED}" \
+    "Dirección externa: ${IP_EXTERNA}" \
+    "Plantilla: ${PLANTILLA_NOMBRE} (${ARQUITECTURA}) | ${DISCO_GB} GB | ${RAM_MB} MB | ${CORES} vCPU"
+
+if ! confirmar_despliegue; then
+    echo "Operación cancelada."
+    exit 0
 fi
 
-if [[ -z "$PLANTILLA_NOMBRE" ]]; then
-  echo "Error: no hay plantillas del sistema disponibles para la arquitectura ${ARQUITECTURA}."
-  exit 1
-fi
-
-if ! pveam list "$STORAGE_PLANTILLA" | grep -q "$PLANTILLA_NOMBRE"; then
-  echo "Descargando plantilla ${PLANTILLA_NOMBRE}..."
-  pveam download "$STORAGE_PLANTILLA" "$PLANTILLA_NOMBRE"
-fi
+asegurar_plantilla "$STORAGE_PLANTILLA" "$PLANTILLA_NOMBRE"
 
 NET0="name=eth0,bridge=${PUENTE_RED},ip=${IP_CON_MASCARA},gw=${GATEWAY}"
+PASSWORD_CT=$(password_aleatorio)
 
 echo "Creando contenedor LXC ${CTID} en ${STORAGE_ZFS}..."
 echo "  net0: ${NET0}"
-pct create "$CTID" "${STORAGE_PLANTILLA}:vztmpl/${PLANTILLA_NOMBRE}" \
-  --hostname "$HOSTNAME_CT" \
-  --storage "$STORAGE_ZFS" \
-  --rootfs "${STORAGE_ZFS}:${DISCO_GB}" \
-  --cores "$CORES" \
-  --memory "$RAM_MB" \
-  --swap 512 \
-  --net0 "$NET0" \
-  --nameserver "1.1.1.1" \
-  --unprivileged 1 \
-  --features "nesting=1,keyctl=1" \
-  --onboot 1
+crear_contenedor "$CTID" "${STORAGE_PLANTILLA}:vztmpl/${PLANTILLA_NOMBRE}" \
+    "$HOSTNAME_CT" "$STORAGE_ZFS" "$DISCO_GB" "$CORES" "$RAM_MB" "$NET0" "$PASSWORD_CT"
 
-pct start "$CTID"
+arrancar_contenedor "$CTID"
 
-echo "Esperando red en el contenedor ${CTID}..."
-sleep 5
+# La IP real del contenedor: con DHCP no es la que se tecleó.
+IP_INTERNA=$(ip_del_contenedor "$CTID")
+IP_INTERNA="${IP_INTERNA:-$IP_CON_MASCARA}"
 
-IP_INTERNA_LIMPIA="${IP_CON_MASCARA%%/*}"
+CONFIG_LOCAL=$(mktemp)
+trap 'rm -f "$CONFIG_LOCAL"' EXIT
+escribir_config "$CONFIG_LOCAL" \
+    "CROSSDESK_BASE_DIR=${BASE_DIR}" \
+    "CROSSDESK_IP=${IP_INTERNA}" \
+    "CROSSDESK_IP_EXTERNA=${IP_EXTERNA}"
 
-pct exec "$CTID" -- bash -c "
-  set -euo pipefail
-  export DEBIAN_FRONTEND=noninteractive
-
-  apt-get update -qq
-  apt-get install -y -qq curl openssl ca-certificates
-
-  curl -fsSL https://get.docker.com | sh
-
-  mkdir -p ${DIRECTORIO_BASE}/data ${DIRECTORIO_BASE}/logs
-  cd ${DIRECTORIO_BASE}
-
-  curl -fsSLO https://github.com/kunkundi/crossdesk-server/releases/latest/download/compose.yaml
-  curl -fsSLO https://github.com/kunkundi/crossdesk-server/releases/latest/download/env.example
-
-  SECRETO_AUTH=\$(openssl rand -hex 32)
-  SECRETO_NONCE=\$(openssl rand -hex 32)
-
-  cp env.example .env
-
-  sed -i 's|^EXTERNAL_IP=.*|EXTERNAL_IP=${IP_EXTERNA}|' .env
-  sed -i 's|^INTERNAL_IP=.*|INTERNAL_IP=${IP_INTERNA_LIMPIA}|' .env
-  sed -i 's|^MIN_PORT=.*|MIN_PORT=50000|' .env
-  sed -i 's|^MAX_PORT=.*|MAX_PORT=50200|' .env
-  sed -i \"s|^COTURN_AUTH_SECRET=.*|COTURN_AUTH_SECRET=\${SECRETO_AUTH}|\" .env
-  sed -i \"s|^COTURN_STATELESS_NONCE_SECRET=.*|COTURN_STATELESS_NONCE_SECRET=\${SECRETO_NONCE}|\" .env
-  sed -i 's|^CROSSDESK_DATA_DIR=.*|CROSSDESK_DATA_DIR=${DIRECTORIO_BASE}/data|' .env
-  sed -i 's|^CROSSDESK_LOG_DIR=.*|CROSSDESK_LOG_DIR=${DIRECTORIO_BASE}/logs|' .env
-
-  docker compose config -q
-  docker compose pull
-  docker compose up -d
-"
+ejecutar_payload "$CTID" "${RUTA_BASE}/setup/crossdesk.sh" "$CONFIG_LOCAL" \
+    "${RUTA_BASE}/setup/_comun.sh"
 
 echo ""
-if [[ "$IP_CON_MASCARA" == "dhcp" ]]; then
-  echo "Despliegue completado en el contenedor ${CTID}."
-else
-  echo "Despliegue completado en el contenedor ${CTID} (${IP_INTERNA_LIMPIA})."
-fi
-echo "Certificado raíz disponible en: ${DIRECTORIO_BASE}/data/certs/crossdesk.cn_root.crt"
+echo "Despliegue completado en el contenedor ${CTID} (${IP_INTERNA})."
+echo "Certificado raíz disponible en: ${BASE_DIR}/data/certs/crossdesk.cn_root.crt"
+echo "Contraseña de root del contenedor: ${PASSWORD_CT}"
