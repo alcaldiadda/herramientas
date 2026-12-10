@@ -8,9 +8,15 @@ RAIZ_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BANCO="$(mktemp -d)"
 CONTENEDOR_FAKE="${BANCO}/contenedor"
 LOG="${BANCO}/log.txt"
-export LOG CONTENEDOR_FAKE
+SALIDA="${BANCO}/salida.txt"
+export LOG CONTENEDOR_FAKE SALIDA
+export BANCO_CONTADOR="${BANCO}/openssl-contador"
 
 limpiar() {
+    if [[ "${KEEP_BANCO:-0}" == "1" ]]; then
+        echo "  (banco conservado en ${BANCO})"
+        return 0
+    fi
     if [[ "$(id -u)" -eq 0 ]]; then
         rm -rf "$BANCO"
     else
@@ -90,7 +96,14 @@ MOCK
 
 cat > "${BANCO}/bin/openssl" << 'MOCK'
 #!/usr/bin/env bash
-echo "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+# openssl rand -hex <bytes>: devuelve <bytes*2> caracteres hexadecimales,
+# distintos en cada llamada.
+bytes="${3:-16}"
+contador="${BANCO_CONTADOR:-/tmp/.mock-openssl-contador}"
+n=$(cat "$contador" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo "$n" > "$contador"
+printf '%0*x' $((bytes * 2)) "$n"
 MOCK
 
 cat > "${BANCO}/bin/pct" << 'MOCK'
@@ -123,6 +136,7 @@ case "$sub" in
             . "${CONTENEDOR_FAKE}${3:-}"
             set +a
             for variable in NPM_BASE_DIR NPM_IMAGEN NPM_MEMORIA_CONTAINER \
+                           NPM_ADMIN_EMAIL NPM_ADMIN_PASSWORD \
                            CROSSDESK_BASE_DIR CROSSDESK_IP CROSSDESK_IP_EXTERNA; do
                 [ -n "${!variable:-}" ] && echo "CONFIG ${variable}=${!variable}" >> "$LOG"
             done
@@ -141,12 +155,15 @@ ejecutar_servicio() {
     # ejecutar_servicio <script> <entradas por línea>
     local script="$1"; shift
     : > "$LOG"
+    : > "$SALIDA"
     if [[ "$(id -u)" -eq 0 ]]; then
-        printf '%s\n' "$@" | env PATH="${BANCO}/bin:${PATH}" LOG="$LOG" \
-            CONTENEDOR_FAKE="$CONTENEDOR_FAKE" bash "${RAIZ_REPO}/servicios/${script}" >/dev/null 2>&1
+        printf '%s\n' "$@" | env PATH="${BANCO}/bin:${PATH}" LOG="$LOG" SALIDA="$SALIDA" \
+            CONTENEDOR_FAKE="$CONTENEDOR_FAKE" BANCO_CONTADOR="$BANCO_CONTADOR" \
+            bash "${RAIZ_REPO}/servicios/${script}" > "$SALIDA" 2>&1
     elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
-        printf '%s\n' "$@" | sudo -n env PATH="${BANCO}/bin:${PATH}" LOG="$LOG" \
-            CONTENEDOR_FAKE="$CONTENEDOR_FAKE" bash "${RAIZ_REPO}/servicios/${script}" >/dev/null 2>&1
+        printf '%s\n' "$@" | sudo -n env PATH="${BANCO}/bin:${PATH}" LOG="$LOG" SALIDA="$SALIDA" \
+            CONTENEDOR_FAKE="$CONTENEDOR_FAKE" BANCO_CONTADOR="$BANCO_CONTADOR" \
+            bash "${RAIZ_REPO}/servicios/${script}" > "$SALIDA" 2>&1
     else
         echo "  (omitido: se necesita root o sudo sin contraseña)"
         return 1
@@ -155,7 +172,7 @@ ejecutar_servicio() {
 }
 
 echo "=== nginx.sh con la IP escrita SIN máscara (192.168.1.51) ==="
-ejecutar_servicio nginx.sh "" "192.168.1.51" "" "" "s"
+ejecutar_servicio nginx.sh "" "192.168.1.51" "" "" "admin@example.com" "s"
 comprobar "net0 con la IP en notación CIDR" \
     "1" "$(grep -c 'net0 name=eth0,bridge=vmbr0,ip=192.168.1.51/24,gw=192.168.1.1' "$LOG")"
 comprobar "plantilla arm64 (no la amd64 más nueva)" \
@@ -164,11 +181,23 @@ comprobar "la plantilla amd64 no se usa" \
     "0" "$(grep -c 'debian-13-standard_13.7-1_amd64.tar.zst' "$LOG")"
 comprobar "el contenedor se creó" "1" "$(grep -c '^CREATE' "$LOG")"
 comprobar "el contenedor arrancó" "1" "$(grep -c '^START' "$LOG")"
-comprobar "se fijó contraseña de root" "1" "$(grep -c -- '--password 0123456789abcdef' "$LOG")"
+comprobar "se fijó contraseña de root" "1" "$(grep -c -- '--password 00000000000000000001' "$LOG")"
 comprobar "el payload se copió al contenedor" "1" "$(grep -c 'PUSH .*setup/nginx.sh -> /root/setup.sh' "$LOG")"
 comprobar "la configuración se copió separada" "1" "$(grep -c 'PUSH .* -> /root/servicio.conf' "$LOG")"
 comprobar "el payload recibe la base de datos" "1" "$(grep -c 'CONFIG NPM_BASE_DIR=/opt/npm' "$LOG")"
 comprobar "la imagen está fijada a una versión" "1" "$(grep -c 'CONFIG NPM_IMAGEN=jc21/nginx-proxy-manager:2.17.1' "$LOG")"
+comprobar "el payload recibe el correo del administrador" \
+    "1" "$(grep -c 'CONFIG NPM_ADMIN_EMAIL=admin@example.com' "$LOG")"
+comprobar "el payload recibe una contraseña de administrador" \
+    "1" "$(grep -cE 'CONFIG NPM_ADMIN_PASSWORD=[0-9a-f]{20}$' "$LOG")"
+comprobar "el payload NO recibe la contraseña de ejemplo" \
+    "0" "$(grep -c 'changeme' "$LOG")"
+comprobar "la URL del panel no lleva la máscara" \
+    "1" "$(grep -c 'Panel de administración: http://192.168.1.51:81' "$SALIDA")"
+comprobar "se muestra el correo del administrador" \
+    "1" "$(grep -c 'Usuario: admin@example.com' "$SALIDA")"
+comprobar "se muestra una contraseña generada" \
+    "1" "$(grep -cE 'Contraseña: [0-9a-f]{20}$' "$SALIDA")"
 
 echo
 echo "=== crossdesk.sh con una IP externa válida ==="

@@ -55,6 +55,21 @@ comprobar "configurar_env no usa sed (evita & y |)" \
     "0" "$(grep -q 'sed -i' "$comun" && echo 1 || echo 0)"
 
 echo
+echo "El administrador del panel se crea con variables de entorno"
+nginx_payload="${RAIZ_REPO}/setup/nginx.sh"
+comprobar "el payload declara INITIAL_ADMIN_EMAIL" \
+    "1" "$(grep -q 'INITIAL_ADMIN_EMAIL' "$nginx_payload" && echo 1 || echo 0)"
+comprobar "el payload declara INITIAL_ADMIN_PASSWORD" \
+    "1" "$(grep -q 'INITIAL_ADMIN_PASSWORD' "$nginx_payload" && echo 1 || echo 0)"
+comprobar "el payload protege el compose.yaml con la contraseña" \
+    "1" "$(grep -q 'chmod 600 compose.yaml' "$nginx_payload" && echo 1 || echo 0)"
+
+echo
+echo "Ningún script anuncia credenciales que no existen"
+comprobar "'changeme' no aparece en el código" \
+    "0" "$(grep -rl 'changeme' "${RAIZ_REPO}/servicios" "${RAIZ_REPO}/setup" "${RAIZ_REPO}/lib" 2>/dev/null | wc -l)"
+
+echo
 if (( fallos == 0 )); then
     echo "test_payloads.sh: todo correcto."
 else

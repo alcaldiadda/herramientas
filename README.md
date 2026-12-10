@@ -73,6 +73,22 @@ verifica que el puente indicado exista en el nodo.
    `pct push`, y se ejecutan con `pct exec`. Los valores tecleados por el usuario viajan en ese
    archivo, nunca en una línea de comandos.
 
+### Administrador del panel (Nginx Proxy Manager)
+
+Nginx Proxy Manager no trae cuenta por defecto desde la versión 2.13: la primera visita al
+panel (puerto `81`) muestra un asistente para crearla, y las guías que mencionan
+`admin@example.com` / `changeme` quedaron obsoletas. Para que el panel quede usable sin
+intervención manual, el script pasa `INITIAL_ADMIN_EMAIL` e `INITIAL_ADMIN_PASSWORD` al
+contenedor, con una contraseña generada al azar que se muestra al final del despliegue.
+
+- El correo se pregunta durante el despliegue (por defecto `admin@example.com`); Nginx Proxy
+  Manager lo usa para los avisos de renovación de Let's Encrypt.
+- La contraseña queda anotada en el log del contenedor
+  (`Creating a new user: <correo> with password: ...`), por lo que conviene cambiarla en el
+  primer acceso: la aplicación no lo exige por su cuenta.
+- Las variables solo se aplican cuando la base de datos no tiene ningún usuario, de modo que
+  en los arranques posteriores no se vuelve a crear la cuenta.
+
 ## Pruebas
 
 ```bash

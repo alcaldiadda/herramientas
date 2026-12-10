@@ -76,7 +76,7 @@ arrancar_contenedor "$CTID"
 
 # La IP real del contenedor: con DHCP no es la que se tecleó.
 IP_INTERNA=$(ip_del_contenedor "$CTID")
-IP_INTERNA="${IP_INTERNA:-$IP_CON_MASCARA}"
+IP_INTERNA="${IP_INTERNA:-${IP_CON_MASCARA%%/*}}"
 
 CONFIG_LOCAL=$(mktemp)
 trap 'rm -f "$CONFIG_LOCAL"' EXIT

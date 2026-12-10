@@ -119,6 +119,12 @@ validar_dominio() {
     [[ "$dominio" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$ ]]
 }
 
+# Valida un correo electrónico con un formato utilizable como valor YAML.
+validar_email() {
+    local correo="${1:-}"
+    [[ "$correo" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]
+}
+
 # Validador: una IPv4 o un nombre de dominio.
 es_ip_o_dominio() {
     local valor="${1:-}"

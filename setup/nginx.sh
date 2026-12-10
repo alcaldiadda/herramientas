@@ -32,6 +32,8 @@ set +a
 BASE="${NPM_BASE_DIR:?falta NPM_BASE_DIR}"
 IMAGEN="${NPM_IMAGEN:-jc21/nginx-proxy-manager:2.17.1}"
 MEMORIA="${NPM_MEMORIA_CONTAINER:-768M}"
+ADMIN_EMAIL="${NPM_ADMIN_EMAIL:?falta NPM_ADMIN_EMAIL}"
+ADMIN_PASSWORD="${NPM_ADMIN_PASSWORD:?falta NPM_ADMIN_PASSWORD}"
 
 echo "[1/4] Preparando ${BASE}"
 mkdir -p "${BASE}/data" "${BASE}/letsencrypt"
@@ -40,9 +42,12 @@ cd "${BASE}"
 echo "[2/4] Escribiendo compose.yaml (imagen ${IMAGEN})"
 cat > compose.yaml << EOF
 services:
-  npm:
+  proxy-manager:
     image: ${IMAGEN}
     restart: unless-stopped
+    environment:
+      INITIAL_ADMIN_EMAIL: "${ADMIN_EMAIL}"
+      INITIAL_ADMIN_PASSWORD: "${ADMIN_PASSWORD}"
     ports:
       - "80:80"
       - "81:81"
@@ -55,6 +60,9 @@ services:
         limits:
           memory: ${MEMORIA}
 EOF
+
+# El archivo contiene la contraseña del administrador: solo root debe leerlo.
+chmod 600 compose.yaml
 
 echo "[3/4] Instalando Docker"
 instalar_docker

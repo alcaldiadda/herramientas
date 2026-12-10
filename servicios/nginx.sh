@@ -39,6 +39,11 @@ fi
 IP_CON_MASCARA=$(preguntar_ip_interna)
 GATEWAY=$(preguntar_gateway)
 STORAGE_ZFS=$(preguntar_storage "datapool")
+NPM_ADMIN_EMAIL=$(preguntar_con_validador \
+    "Correo del administrador de Nginx Proxy Manager [admin@example.com]: " \
+    "admin@example.com" \
+    validar_email \
+    "Debe ser un correo válido: se usa para los avisos de renovación de Let's Encrypt.")
 
 pveam update >/dev/null 2>&1 ||
     echo "Aviso: no se pudo actualizar el índice de plantillas; se usa el local."
@@ -51,6 +56,7 @@ fi
 mostrar_resumen \
     "CTID: ${CTID} | Hostname: ${HOSTNAME_CT} | Storage: ${STORAGE_ZFS}" \
     "Red interna: ${IP_CON_MASCARA} (GW: ${GATEWAY}) | Puente: ${PUENTE_RED}" \
+    "Administrador del panel: ${NPM_ADMIN_EMAIL}" \
     "Plantilla: ${PLANTILLA_NOMBRE} (${ARQUITECTURA}) | ${DISCO_GB} GB | ${RAM_MB} MB | ${CORES} vCPU"
 
 if ! confirmar_despliegue; then
@@ -62,6 +68,7 @@ asegurar_plantilla "$STORAGE_PLANTILLA" "$PLANTILLA_NOMBRE"
 
 NET0="name=eth0,bridge=${PUENTE_RED},ip=${IP_CON_MASCARA},gw=${GATEWAY}"
 PASSWORD_CT=$(password_aleatorio)
+NPM_ADMIN_PASSWORD=$(password_aleatorio)
 
 echo "Creando contenedor LXC ${CTID} en ${STORAGE_ZFS}..."
 echo "  net0: ${NET0}"
@@ -70,7 +77,7 @@ crear_contenedor "$CTID" "${STORAGE_PLANTILLA}:vztmpl/${PLANTILLA_NOMBRE}" \
 
 arrancar_contenedor "$CTID"
 
-IP_PANEL="$IP_CON_MASCARA"
+IP_PANEL="${IP_CON_MASCARA%%/*}"
 if [[ "$IP_CON_MASCARA" == "dhcp" ]]; then
     IP_PANEL=$(ip_del_contenedor "$CTID")
     IP_PANEL="${IP_PANEL:-<IP-del-contenedor>}"
@@ -81,7 +88,9 @@ trap 'rm -f "$CONFIG_LOCAL"' EXIT
 escribir_config "$CONFIG_LOCAL" \
     "NPM_BASE_DIR=${BASE_DIR}" \
     "NPM_IMAGEN=${IMAGEN_NPM}" \
-    "NPM_MEMORIA_CONTAINER=${MEMORIA_NPM}"
+    "NPM_MEMORIA_CONTAINER=${MEMORIA_NPM}" \
+    "NPM_ADMIN_EMAIL=${NPM_ADMIN_EMAIL}" \
+    "NPM_ADMIN_PASSWORD=${NPM_ADMIN_PASSWORD}"
 
 ejecutar_payload "$CTID" "${RUTA_BASE}/setup/nginx.sh" "$CONFIG_LOCAL" \
     "${RUTA_BASE}/setup/_comun.sh"
@@ -89,5 +98,8 @@ ejecutar_payload "$CTID" "${RUTA_BASE}/setup/nginx.sh" "$CONFIG_LOCAL" \
 echo ""
 echo "Despliegue completado en el contenedor ${CTID}."
 echo "Panel de administración: http://${IP_PANEL}:81"
-echo "Usuario por defecto: admin@example.com | Contraseña: changeme"
+echo "Usuario: ${NPM_ADMIN_EMAIL}"
+echo "Contraseña: ${NPM_ADMIN_PASSWORD}"
+echo "Cámbiela en el primer acceso: Nginx Proxy Manager no lo exige por su cuenta."
+echo "Aviso: Nginx Proxy Manager anota la contraseña en 'docker logs' dentro del contenedor."
 echo "Contraseña de root del contenedor: ${PASSWORD_CT}"
