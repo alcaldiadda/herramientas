@@ -132,6 +132,21 @@ validar_cidr() {
     [[ "$valor" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(/[0-9]{1,2}|-[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})?$ ]]
 }
 
+# Lee varias líneas hasta encontrar una vacía (o el fin del flujo). Cada línea
+# se devuelve por stdout; la pregunta va al stderr.
+preguntar_lista() {
+    local linea
+    while true; do
+        if ! read -rp "$1" linea; then
+            break
+        fi
+        if [[ -z "$linea" ]]; then
+            break
+        fi
+        echo "$linea"
+    done
+}
+
 # Validador tolerante: acepta el valor vacío (la opción es opcional).
 es_cidr_o_vacio() {
     local valor="${1:-}"

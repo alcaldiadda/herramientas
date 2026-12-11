@@ -27,6 +27,48 @@ esperar_puerto() {
     return 1
 }
 
+# Reescribe el comando de coturn en un compose.override.yaml, admitting varios
+# rangos de clientes autorizados.
+#
+# El compose.yaml de la release no se modifica: su actualizador rechaza los
+# cambios locales y pide llevarlos a un override. El override reemplaza la
+# lista 'command' del servicio, asi que aqui se copia la del compose original
+# y se anteponen los --allowed-peer-ip.
+#
+# --allowed-peer-ip va primero porque coturn procesa los filtros de peers en
+# el orden en que aparecen: si se coloca despues de --denied-peer-ip, la
+# release lo descarta (la release bloquea las redes privadas 10/8, 172.16/12
+# y 192.168/16, justo las que usan los clientes de una red interna).
+#
+#   escribir_override_coturn <rango> [<rango>...]
+escribir_override_coturn() {
+    local temporal
+    temporal="$(mktemp)"
+    {
+        echo "services:"
+        echo "  coturn:"
+        echo "    command:"
+        for rango in "$@"; do
+            [[ -n "$rango" ]] || continue
+            echo "      - \"--allowed-peer-ip=${rango}\""
+        done
+        awk '
+            /^  coturn:/ { en_coturn = 1; next }
+            en_coturn && /^  [a-zA-Z0-9_-]+:/ { en_coturn = 0 }
+            en_coturn && /^    command:/ { en_command = 1; next }
+            en_command && /^      - / { print; next }
+            en_command && /^ *#/ { next }
+            en_command && (/^[^ ]/ || /^ [^ ]/ || /^  [^ ]/ || /^    [^ ]/) { en_command = 0 }
+        ' compose.yaml
+    } > "$temporal"
+    mv "$temporal" compose.override.yaml
+}
+
+# Lee los rangos de clientes que hay ahora en el override.
+rangs_del_override() {
+    sed -n 's/^ *- "--allowed-peer-ip=\(.*\)"$/\1/p' compose.override.yaml 2>/dev/null || true
+}
+
 # Convierte un rango CIDR (IP/prefijo) al formato inicio-fin que acepta
 # coturn en --allowed-peer-ip. Un rango IP-IP o una IP simple se devuelve
 # tal cual.

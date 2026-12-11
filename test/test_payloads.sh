@@ -78,8 +78,9 @@ comprobar "instala las herramientas que usa" \
 
 echo
 echo "El rango de clientes autorizados se pasa a coturn"
-linea_permitidos=$(grep -n 'allowed-peer-ip' "$crossdesk_payload" | head -n 1 | cut -d: -f1)
-linea_comando=$(grep -n 'en_command && /\^      - /' "$crossdesk_payload" | head -n 1 | cut -d: -f1)
+comun_payload="${RAIZ_REPO}/setup/_comun.sh"
+linea_permitidos=$(grep -n 'allowed-peer-ip' "$comun_payload" | head -n 1 | cut -d: -f1)
+linea_comando=$(grep -n 'en_command && /\^      - /' "$comun_payload" | head -n 1 | cut -d: -f1)
 comprobar "--allowed-peer-ip se escribe antes del resto del comando" \
     "1" "$([[ -n "$linea_permitidos" && -n "$linea_comando" && "$linea_permitidos" -lt "$linea_comando" ]] && echo 1 || echo 0)"
 comprobar "el payload convierte el CIDR al formato inicio-fin" \

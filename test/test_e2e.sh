@@ -114,6 +114,9 @@ case "$sub" in
     status) exit 1 ;;                                  # el contenedor no existe
     create) echo "CREATE $*" >> "$LOG" ;;
     start)  echo "START $*" >> "$LOG" ;;
+    list)   printf '%-10s %-10s %-10s %-20s\n' VMID Status Lock Name
+            printf '%-10s %-10s %-10s %-20s\n' 101 running "" crossdesk ;;
+    config) echo "hostname: crossdesk"; echo "tags: servicio=crossdesk" ;;
     push)
         # pct push <vmid> <file> <destination> [--perms X]
         destino="${3}"
@@ -129,6 +132,12 @@ case "$sub" in
                 *) exit 0 ;;                           # esperar_red
             esac
         fi
+        if [ "${1:-}" = "grep" ]; then
+            # Rangos de clientes que hay ahora en el override
+            sed -n 's/^ *- "--allowed-peer-ip=\(.*\)"$/\1/p' \
+                "${CONTENEDOR_FAKE}/opt/crossdesk/compose.override.yaml" 2>/dev/null
+            exit 0
+        fi
         if [ "${1:-}" = "bash" ] && [ "${2:-}" = "/root/setup.sh" ]; then
             # Simula la ejecución del payload: carga la configuración y
             # registra las variables que el payload recibiría.
@@ -141,6 +150,44 @@ case "$sub" in
                            CROSSDESK_PEERS_PERMITIDOS; do
                 [ -n "${!variable:-}" ] && echo "CONFIG ${variable}=${!variable}" >> "$LOG"
             done
+            exit 0
+        fi
+        if [ "${1:-}" = "bash" ] && [ "${2:-}" = "/root/peers.sh" ]; then
+            # Simula el script de edición: aplica altas y bajas y anota el
+            # resultado, como haría el script real dentro del contenedor.
+            set -a
+            . "${CONTENEDOR_FAKE}/root/peers.conf"
+            set +a
+            expande() {
+                local v="$1" ip prefijo o1 o2 o3 o4 mascara red fin
+                case "$v" in */*) ;; *) echo "$v"; return ;; esac
+                ip="${v%%/*}"; prefijo="${v##*/}"
+                IFS=. read -r o1 o2 o3 o4 <<< "$ip"
+                mascara=$(( (0xFFFFFFFF << (32 - prefijo)) & 0xFFFFFFFF ))
+                red=$(( ((o1 << 24) | (o2 << 16) | (o3 << 8) | o4) & mascara ))
+                fin=$(( red | (mascara ^ 0xFFFFFFFF) ))
+                printf '%d.%d.%d.%d-%d.%d.%d.%d' \
+                    $(( (red >> 24) & 255 )) $(( (red >> 16) & 255 )) $(( (red >> 8) & 255 )) $(( red & 255 )) \
+                    $(( (fin >> 24) & 255 )) $(( (fin >> 16) & 255 )) $(( (fin >> 8) & 255 )) $(( fin & 255 ))
+            }
+            actual=$(sed -n 's/^ *- "--allowed-peer-ip=\(.*\)"$/\1/p' \
+                "${CONTENEDOR_FAKE}/opt/crossdesk/compose.override.yaml" 2>/dev/null)
+            resultado=""
+            for r in $actual; do
+                quitar=""
+                for q in $(echo "${QUITAR:-}" | tr ',' ' '); do
+                    [ "$(expande "$q")" = "$r" ] && quitar="$r"
+                done
+                [ -n "$quitar" ] && continue
+                resultado="${resultado}${resultado:+ }${r}"
+            done
+            for r in $(echo "${AGREGAR:-}" | tr ',' ' '); do
+                [ -n "$r" ] || continue
+                case " $resultado " in *" $r "*) continue ;; esac
+                resultado="${resultado}${resultado:+ }${r}"
+            done
+            echo "PEERS QUITAR=${QUITAR:-} AGREGAR=${AGREGAR:-} RESULTADO=${resultado}" >> "$LOG"
+            echo "UP --no-build" >> "$LOG"
             exit 0
         fi
         echo "EXEC $*" >> "$LOG" ;;
@@ -165,6 +212,26 @@ ejecutar_servicio() {
         printf '%s\n' "$@" | sudo -n env PATH="${BANCO}/bin:${PATH}" LOG="$LOG" SALIDA="$SALIDA" \
             CONTENEDOR_FAKE="$CONTENEDOR_FAKE" BANCO_CONTADOR="$BANCO_CONTADOR" \
             bash "${RAIZ_REPO}/servicios/${script}" > "$SALIDA" 2>&1
+    else
+        echo "  (omitido: se necesita root o sudo sin contraseña)"
+        return 1
+    fi
+    return 0
+}
+
+ejecutar_servicio_modo() {
+    # ejecutar_servicio_modo <script> <modo> <entradas por línea>
+    local script="$1" modo="$2"; shift 2
+    : > "$LOG"
+    : > "$SALIDA"
+    if [[ "$(id -u)" -eq 0 ]]; then
+        printf '%s\n' "$@" | env PATH="${BANCO}/bin:${PATH}" LOG="$LOG" SALIDA="$SALIDA" \
+            CONTENEDOR_FAKE="$CONTENEDOR_FAKE" BANCO_CONTADOR="$BANCO_CONTADOR" \
+            bash "${RAIZ_REPO}/servicios/${script}" "$modo" > "$SALIDA" 2>&1
+    elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+        printf '%s\n' "$@" | sudo -n env PATH="${BANCO}/bin:${PATH}" LOG="$LOG" SALIDA="$SALIDA" \
+            CONTENEDOR_FAKE="$CONTENEDOR_FAKE" BANCO_CONTADOR="$BANCO_CONTADOR" \
+            bash "${RAIZ_REPO}/servicios/${script}" "$modo" > "$SALIDA" 2>&1
     else
         echo "  (omitido: se necesita root o sudo sin contraseña)"
         return 1
@@ -202,7 +269,9 @@ comprobar "se muestra una contraseña generada" \
 
 echo
 echo "=== crossdesk.sh con una dirección de clientes válida ==="
-ejecutar_servicio crossdesk.sh "" "192.168.1.50/24" "192.168.1.1" "203.0.113.10" "192.168.1.0/24" "" "s"
+# CTID, IP, gateway, dirección externa, rangos de clientes (lista), pool, confirmar
+ejecutar_servicio crossdesk.sh "" "192.168.1.50/24" "192.168.1.1" "203.0.113.10" \
+    "192.168.1.0/24" "10.0.0.0/8" "" "" "s"
 comprobar "la dirección de clientes llega al payload" \
     "1" "$(grep -c 'CONFIG CROSSDESK_IP_EXTERNA=203.0.113.10' "$LOG")"
 comprobar "la IP interna real se pasó al payload" \
@@ -226,6 +295,29 @@ echo "=== crossdesk.sh con un dominio como dirección (debe rechazarse) ==="
 ejecutar_servicio crossdesk.sh "" "192.168.1.50/24" "192.168.1.1" "example.com" "" "" "s"
 comprobar "el contenedor NO se creó (un dominio no sirve para el certificado)" \
     "0" "$(grep -c '^CREATE' "$LOG")"
+
+echo
+echo "=== crossdesk.sh en modo editar: agregar y quitar rangos ==="
+mkdir -p "${CONTENEDOR_FAKE}/opt/crossdesk"
+cat > "${CONTENEDOR_FAKE}/opt/crossdesk/compose.override.yaml" << 'OVERRIDE'
+services:
+  coturn:
+    command:
+      - "--allowed-peer-ip=192.168.1.0-192.168.1.255"
+      - -n
+      - "--listening-port=3478"
+OVERRIDE
+ejecutar_servicio_modo crossdesk.sh editar "192.168.1.0/24" "" "10.0.0.0/8" ""
+comprobar "el contenedor se localizó por la etiqueta" \
+    "1" "$(grep -c 'PEERS QUITAR=192.168.1.0/24 AGREGAR=10.0.0.0/8' "$LOG")"
+comprobar "el rango quitado desaparece y el nuevo queda" \
+    "1" "$(grep -c 'RESULTADO=10.0.0.0/8' "$LOG")"
+comprobar "se recreó coturn con el nuevo comando" \
+    "1" "$(grep -c 'UP --no-build' "$LOG")"
+comprobar "se empujó el script de edición al contenedor" \
+    "1" "$(grep -c 'PUSH .*setup/crossdesk-peers.sh -> /root/peers.sh' "$LOG")"
+comprobar "se empujó la configuración de edición" \
+    "1" "$(grep -c 'PUSH .* -> /root/peers.conf' "$LOG")"
 
 echo
 if (( fallos == 0 )); then

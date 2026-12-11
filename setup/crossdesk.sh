@@ -17,7 +17,7 @@ if [[ -n "$COMUN" && -f "$COMUN" ]]; then
     . "$COMUN"
 fi
 
-for funcion in instalar_docker esperar_puerto configurar_env rango_cidr; do
+for funcion in instalar_docker esperar_puerto configurar_env rango_cidr escribir_override_coturn; do
     if ! declare -F "$funcion" >/dev/null; then
         echo "Error: no se pudo cargar la librería común (${COMUN:-no indicada})." >&2
         exit 1
@@ -34,37 +34,6 @@ IP_INTERNA="${CROSSDESK_IP:?falta CROSSDESK_IP}"
 IP_EXTERNA="${CROSSDESK_IP_EXTERNA:?falta CROSSDESK_IP_EXTERNA}"
 PEERS_PERMITIDOS="${CROSSDESK_PEERS_PERMITIDOS:-}"
 RELEASES="https://github.com/kunkundi/crossdesk-server/releases/latest/download"
-
-# Reescribe el comando de coturn para admitir un rango de clientes.
-# El compose.yaml de la release no se modifica (su actualizador rechaza los
-# cambios locales): la diferencia va en un override, que reemplaza la lista
-# 'command' del servicio coturn.
-#
-# --allowed-peer-ip va primero porque coturn procesa los filtros de peers en
-# el orden en que aparecen: si se coloca después de --denied-peer-ip, la
-# Release lo descarta (la release bloquea las redes privadas 10/8, 172.16/12
-# y 192.168/16, justo las que usan los clientes de una red interna).
-escribir_override_coturn() {
-    local permitidos="$1" temporal
-    temporal="$(mktemp)"
-    {
-        echo "services:"
-        echo "  coturn:"
-        echo "    command:"
-        if [[ -n "$permitidos" ]]; then
-            echo "      - \"--allowed-peer-ip=${permitidos}\""
-        fi
-        awk '
-            /^  coturn:/ { en_coturn = 1; next }
-            en_coturn && /^  [a-zA-Z0-9_-]+:/ { en_coturn = 0 }
-            en_coturn && /^    command:/ { en_command = 1; next }
-            en_command && /^      - / { print; next }
-            en_command && /^ *#/ { next }
-            en_command && (/^[^ ]/ || /^ [^ ]/ || /^  [^ ]/ || /^    [^ ]/) { en_command = 0 }
-        ' compose.yaml
-    } > "$temporal"
-    mv "$temporal" compose.override.yaml
-}
 
 echo "[1/6] Preparando ${BASE}"
 mkdir -p "${BASE}/data" "${BASE}/logs"
@@ -93,11 +62,16 @@ configurar_env .env "CROSSDESK_LOG_DIR" "${BASE}/logs"
 
 echo "[5/6] Ajustando el comando de coturn"
 if [[ -n "$PEERS_PERMITIDOS" ]]; then
-    # coturn no entiende notación CIDR en --allowed-peer-ip: se convierte
-    # al rango inicio-fin que sí acepta.
-    RANGO=$(rango_cidr "$PEERS_PERMITIDOS")
-    escribir_override_coturn "$RANGO"
-    echo "  Clientes autorizados: ${RANGO}"
+    # coturn no entiende notación CIDR en --allowed-peer-ip: cada rango se
+    # convierte al formato inicio-fin que sí acepta.
+    RANGOS=()
+    IFS=',' read -r -a _permitidos <<< "$PEERS_PERMITIDOS"
+    for rango in "${_permitidos[@]}"; do
+        [[ -n "$rango" ]] || continue
+        RANGOS+=("$(rango_cidr "$rango")")
+    done
+    escribir_override_coturn "${RANGOS[@]}"
+    echo "  Clientes autorizados: ${RANGOS[*]}"
 else
     rm -f compose.override.yaml
     echo "  Sin --allowed-peer-ip: solo pueden relayed los clientes públicos."

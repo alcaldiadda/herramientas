@@ -135,6 +135,30 @@ asegurar_plantilla() {
     pveam download "$storage" "$plantilla"
 }
 
+# Localiza el contenedor de un servicio: primero por etiqueta, luego por
+# nombre de host y, si no hay coincidencia, preguntando el ID.
+#   localizar_contenedor <etiqueta> <hostname>
+localizar_contenedor() {
+    local etiqueta="${1:-}" nombre_host="${2:-}" ctid tags
+    while read -r ctid; do
+        [[ -n "$ctid" ]] || continue
+        tags=$(pct config "$ctid" 2>/dev/null | sed -n 's/^tags: *//p')
+        if [[ -n "$tags" && ",${tags}," == *",${etiqueta},"* ]]; then
+            echo "$ctid"
+            return 0
+        fi
+    done < <(pct list 2>/dev/null | awk 'NR > 1 && $1 ~ /^[0-9]+$/ {print $1}')
+
+    ctid=$(pct list 2>/dev/null | awk -v h="$nombre_host" 'NR > 1 && $4 == h {print $1; exit}')
+    if [[ -n "$ctid" ]]; then
+        echo "$ctid"
+        return 0
+    fi
+
+    echo "No se encontró ningún contenedor con la etiqueta '${etiqueta}' ni con el nombre '${nombre_host}'." >&2
+    preguntar_ctid ""
+}
+
 # --- Contenedor ------------------------------------------------------------
 
 # Genera una contraseña aleatoria para la root del contenedor.
