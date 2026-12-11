@@ -13,7 +13,8 @@ exigir_proxmox
 
 PUENTE_RED="vmbr0"
 HOSTNAME_CT="crossdesk"
-ETIQUETA_CT="servicio=crossdesk"
+# Etiqueta del contenedor: Proxmox solo admite [a-z0-9_][a-z0-9_+.-]*, sin '='.
+ETIQUETA_CT="servicio-crossdesk"
 BASE_DIR="/opt/crossdesk"
 DISCO_GB="30"
 RAM_MB="4096"

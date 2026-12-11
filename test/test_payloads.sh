@@ -100,6 +100,15 @@ comprobar "'changeme' no aparece en el código" \
     "0" "$(grep -rl 'changeme' "${RAIZ_REPO}/servicios" "${RAIZ_REPO}/setup" "${RAIZ_REPO}/lib" 2>/dev/null | wc -l)"
 
 echo
+echo "Las etiquetas cumplen el formato de Proxmox"
+# Proxmox solo admite [a-z0-9_][a-z0-9_+.-]* en las etiquetas (sin '=').
+etiquetas=$(grep -rhoE '^[A-Z_]*ETIQUETA[A-Z_]*="[^"]*"' "${RAIZ_REPO}/servicios" | grep -oE '"[^"]*"$' | tr -d '"')
+for etiqueta in $etiquetas; do
+    comprobar "etiqueta '${etiqueta}' válida para Proxmox" \
+        "1" "$([[ "$etiqueta" =~ ^[a-z0-9_][a-z0-9_+.-]*$ ]] && echo 1 || echo 0)"
+done
+
+echo
 if (( fallos == 0 )); then
     echo "test_payloads.sh: todo correcto."
 else

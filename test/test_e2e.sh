@@ -116,7 +116,22 @@ case "$sub" in
     start)  echo "START $*" >> "$LOG" ;;
     list)   printf '%-10s %-10s %-10s %-20s\n' VMID Status Lock Name
             printf '%-10s %-10s %-10s %-20s\n' 101 running "" crossdesk ;;
-    config) echo "hostname: crossdesk"; echo "tags: servicio=crossdesk" ;;
+    config) echo "hostname: crossdesk"; echo "tags: servicio-crossdesk" ;;
+    set)
+        # pct set <vmid> --tags <valor>: Proxmox solo admite [a-z0-9_][a-z0-9_+.-]*
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --tags)
+                    shift
+                    etiqueta="${1:-}"
+                    if [[ ! "$etiqueta" =~ ^[a-z0-9_][a-z0-9_+.-]*$ ]]; then
+                        echo "invalid format - invalid characters in tag" >&2
+                        exit 2
+                    fi
+                    echo "SET tags=${etiqueta}" >> "$LOG" ;;
+            esac
+            shift
+        done ;;
     push)
         # pct push <vmid> <file> <destination> [--perms X]
         destino="${3}"
@@ -279,6 +294,8 @@ comprobar "la IP interna real se pasó al payload" \
 comprobar "el rango de clientes autorizados llega al payload" \
     "1" "$(grep -c 'CONFIG CROSSDESK_PEERS_PERMITIDOS=192.168.1.0/24' "$LOG")"
 comprobar "el contenedor se creó" "1" "$(grep -c '^CREATE' "$LOG")"
+comprobar "se etiquetó el contenedor (formato válido para Proxmox)" \
+    "1" "$(grep -c '^SET tags=servicio-crossdesk' "$LOG")"
 comprobar "el payload se copió al contenedor" "1" "$(grep -c 'PUSH .*setup/crossdesk.sh -> /root/setup.sh' "$LOG")"
 
 echo
