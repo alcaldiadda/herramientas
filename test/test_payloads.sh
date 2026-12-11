@@ -69,8 +69,6 @@ echo "El payload de CrossDesk levanta la pila como espera el fabricante"
 crossdesk_payload="${RAIZ_REPO}/setup/crossdesk.sh"
 comprobar "no reescribe el compose.yaml de la release" \
     "0" "$(grep -cE '> *"?compose\.yaml' "$crossdesk_payload")"
-comprobar "las diferencias van en un override" \
-    "1" "$(grep -q 'compose.override.yaml' "$crossdesk_payload" && echo 1 || echo 0)"
 comprobar "descarga la imagen sin construirla" \
     "1" "$(grep -q 'up -d --no-build' "$crossdesk_payload" && echo 1 || echo 0)"
 comprobar "instala las herramientas que usa" \
@@ -79,12 +77,35 @@ comprobar "instala las herramientas que usa" \
 echo
 echo "El rango de clientes autorizados se pasa a coturn"
 comun_payload="${RAIZ_REPO}/setup/_comun.sh"
-linea_permitidos=$(grep -n 'allowed-peer-ip' "$comun_payload" | head -n 1 | cut -d: -f1)
+peers_payload="${RAIZ_REPO}/setup/crossdesk-peers.sh"
+# La línea que escribe cada --allowed-peer-ip (no el comentario).
+linea_permitidos=$(grep -n 'echo "      - \\"--allowed-peer-ip=' "$comun_payload" | head -n 1 | cut -d: -f1)
 linea_comando=$(grep -n 'en_command && /\^      - /' "$comun_payload" | head -n 1 | cut -d: -f1)
-comprobar "--allowed-peer-ip se escribe antes del resto del comando" \
-    "1" "$([[ -n "$linea_permitidos" && -n "$linea_comando" && "$linea_permitidos" -lt "$linea_comando" ]] && echo 1 || echo 0)"
+comprobar "--allowed-peer-ip se escribe después del resto del comando" \
+    "1" "$([[ -n "$linea_permitidos" && -n "$linea_comando" && "$linea_permitidos" -gt "$linea_comando" ]] && echo 1 || echo 0)"
 comprobar "el payload convierte el CIDR al formato inicio-fin" \
     "1" "$(grep -q 'rango_cidr' "$crossdesk_payload" && echo 1 || echo 0)"
+comprobar "el rango de puertos coincide con el .env y el firewall" \
+    "1" "$(grep -q 'MAX_PORT:-50200' "$comun_payload" && echo 1 || echo 0)"
+
+echo
+echo "El override se genera siempre y el coturn queda bajo control"
+comprobar "las diferencias van en un override" \
+    "1" "$(grep -q 'compose.override.yaml' "$comun_payload" && echo 1 || echo 0)"
+comprobar "la instalación no borra el override" \
+    "0" "$(grep -c 'rm -f compose.override.yaml' "$crossdesk_payload")"
+comprobar "la edición solo lo borra al restaurar tras un error" \
+    "1" "$(grep -c 'rm -f compose.override.yaml$' "$peers_payload")"
+comprobar "la edición regenera el override siempre" \
+    "1" "$(grep -q 'escribir_override_coturn "${resultado\[@\]}"' "$peers_payload" && echo 1 || echo 0)"
+comprobar "el script de edición borra los archivos que se empujan" \
+    "1" "$(grep -q "trap 'rm -f /root/peers.conf /root/peers.sh /root/comun.sh' EXIT" "$peers_payload" && echo 1 || echo 0)"
+comprobar "la instalación comprueba el puerto TURN" \
+    "1" "$(grep -q 'esperar_puerto_tcp' "$crossdesk_payload" && echo 1 || echo 0)"
+comprobar "la edición comprueba el puerto TURN" \
+    "1" "$(grep -q '3478' "$peers_payload" && echo 1 || echo 0)"
+comprobar "los secretos de coturn solo son hexadecimales" \
+    "1" "$(grep -q '\^\[0-9a-f\]' "$crossdesk_payload" && echo 1 || echo 0)"
 
 comun_payload="${RAIZ_REPO}/setup/_comun.sh"
 comprobar "192.168.1.0/24 se convierte en 192.168.1.0-192.168.1.255" \

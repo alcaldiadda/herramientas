@@ -17,7 +17,7 @@ if [[ -n "$COMUN" && -f "$COMUN" ]]; then
     . "$COMUN"
 fi
 
-for funcion in instalar_docker esperar_puerto configurar_env rango_cidr escribir_override_coturn; do
+for funcion in instalar_docker esperar_puerto esperar_puerto_tcp configurar_env rango_cidr escribir_override_coturn; do
     if ! declare -F "$funcion" >/dev/null; then
         echo "Error: no se pudo cargar la librería común (${COMUN:-no indicada})." >&2
         exit 1
@@ -55,25 +55,33 @@ configurar_env .env "INTERNAL_IP" "${IP_INTERNA}"
 configurar_env .env "EXTERNAL_IP" "${IP_EXTERNA}"
 configurar_env .env "MIN_PORT" "50000"
 configurar_env .env "MAX_PORT" "50200"
-configurar_env .env "COTURN_AUTH_SECRET" "$(openssl rand -hex 32)"
-configurar_env .env "COTURN_STATELESS_NONCE_SECRET" "$(openssl rand -hex 32)"
+# Los secretos solo admiten hexadecimal: cualquier otro caracter (por ejemplo
+# '>') romperia la linea del .env o el comando de coturn.
+SECRETO_AUTH="$(openssl rand -hex 32)"
+SECRETO_NONCE="$(openssl rand -hex 32)"
+if [[ ! "$SECRETO_AUTH" =~ ^[0-9a-f]+$ || ! "$SECRETO_NONCE" =~ ^[0-9a-f]+$ ]]; then
+    echo "Error: los secretos generados no son hexadecimales." >&2
+    exit 1
+fi
+configurar_env .env "COTURN_AUTH_SECRET" "${SECRETO_AUTH}"
+configurar_env .env "COTURN_STATELESS_NONCE_SECRET" "${SECRETO_NONCE}"
 configurar_env .env "CROSSDESK_DATA_DIR" "${BASE}/data"
 configurar_env .env "CROSSDESK_LOG_DIR" "${BASE}/logs"
 
 echo "[5/6] Ajustando el comando de coturn"
-if [[ -n "$PEERS_PERMITIDOS" ]]; then
-    # coturn no entiende notación CIDR en --allowed-peer-ip: cada rango se
-    # convierte al formato inicio-fin que sí acepta.
-    RANGOS=()
-    IFS=',' read -r -a _permitidos <<< "$PEERS_PERMITIDOS"
-    for rango in "${_permitidos[@]}"; do
-        [[ -n "$rango" ]] || continue
-        RANGOS+=("$(rango_cidr "$rango")")
-    done
-    escribir_override_coturn "${RANGOS[@]}"
+# El override se genera siempre: sin el, el comando sería el de la release.
+# coturn no entiende notación CIDR en --allowed-peer-ip: cada rango se
+# convierte al formato inicio-fin que sí acepta.
+RANGOS=()
+IFS=',' read -r -a _permitidos <<< "$PEERS_PERMITIDOS"
+for rango in "${_permitidos[@]}"; do
+    [[ -n "$rango" ]] || continue
+    RANGOS+=("$(rango_cidr "$rango")")
+done
+escribir_override_coturn "${RANGOS[@]}"
+if (( ${#RANGOS[@]} > 0 )); then
     echo "  Clientes autorizados: ${RANGOS[*]}"
 else
-    rm -f compose.override.yaml
     echo "  Sin --allowed-peer-ip: solo pueden relayed los clientes públicos."
 fi
 
@@ -86,4 +94,12 @@ if esperar_puerto 127.0.0.1 "${CROSSDESK_SERVER_PORT:-9099}" 30; then
     echo "El servidor CrossDesk ya responde."
 else
     echo "Aviso: el servidor no respondió a tiempo; revise 'docker compose logs' dentro del contenedor." >&2
+fi
+
+# Coturn escucha en el puerto TURN: si no abre, es que no pudo enlazar.
+if esperar_puerto_tcp "${IP_INTERNA}" "${COTURN_PORT:-3478}" 15; then
+    echo "Coturn escucha en ${IP_INTERNA}:${COTURN_PORT:-3478}."
+else
+    echo "Aviso: coturn no está escuchando en ${IP_INTERNA}:${COTURN_PORT:-3478}." >&2
+    echo "       Revise 'docker compose logs coturn' (suele ser un --listening-ip que no existe)." >&2
 fi

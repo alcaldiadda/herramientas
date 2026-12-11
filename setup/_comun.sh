@@ -27,18 +27,24 @@ esperar_puerto() {
     return 1
 }
 
-# Reescribe el comando de coturn en un compose.override.yaml, admitting varios
+# Reescribe el comando de coturn en un compose.override.yaml, admitiendo varios
 # rangos de clientes autorizados.
 #
 # El compose.yaml de la release no se modifica: su actualizador rechaza los
 # cambios locales y pide llevarlos a un override. El override reemplaza la
 # lista 'command' del servicio, asi que aqui se copia la del compose original
-# y se anteponen los --allowed-peer-ip.
+# y se anaden los --allowed-peer-ip.
 #
-# --allowed-peer-ip va primero porque coturn procesa los filtros de peers en
-# el orden en que aparecen: si se coloca despues de --denied-peer-ip, la
-# release lo descarta (la release bloquea las redes privadas 10/8, 172.16/12
-# y 192.168/16, justo las que usan los clientes de una red interna).
+# El override se genera SIEMPRE, aunque no haya rangos: asi el comando de
+# coturn queda siempre bajo control (--listening-ip y --relay-ip apuntando a
+# la IP local, --external-ip anunciando la publica) y no depende de lo que
+# traiga la release.
+#
+# Los --allowed-peer-ip van al final del comando. En coturn las listas de
+# permitidos y de denegados son independientes y la de permitidos se consulta
+# antes (ns_turn_server.c: allow_peer_ip), asi que el orden entre ambas no
+# cambia el resultado: lo que decide es que la IP del peer caiga dentro de
+# un rango permitido.
 #
 #   escribir_override_coturn <rango> [<rango>...]
 escribir_override_coturn() {
@@ -48,10 +54,6 @@ escribir_override_coturn() {
         echo "services:"
         echo "  coturn:"
         echo "    command:"
-        for rango in "$@"; do
-            [[ -n "$rango" ]] || continue
-            echo "      - \"--allowed-peer-ip=${rango}\""
-        done
         awk '
             /^  coturn:/ { en_coturn = 1; next }
             en_coturn && /^  [a-zA-Z0-9_-]+:/ { en_coturn = 0 }
@@ -59,9 +61,29 @@ escribir_override_coturn() {
             en_command && /^      - / { print; next }
             en_command && /^ *#/ { next }
             en_command && (/^[^ ]/ || /^ [^ ]/ || /^  [^ ]/ || /^    [^ ]/) { en_command = 0 }
-        ' compose.yaml
+        ' compose.yaml |
+            # El rango de puertos debe coincidir con el del .env y con el
+            # reenvío del firewall (50000-50200), no con el de la release.
+            sed 's/--max-port=[^"]*/--max-port=${MAX_PORT:-50200}/'
+        for rango in "$@"; do
+            [[ -n "$rango" ]] || continue
+            echo "      - \"--allowed-peer-ip=${rango}\""
+        done
     } > "$temporal"
     mv "$temporal" compose.override.yaml
+}
+
+# Espera a que un puerto TCP acepte conexiones.
+#   esperar_puerto_tcp <host> <puerto> [intentos]
+esperar_puerto_tcp() {
+    local host="$1" puerto="${2:-}" intentos="${3:-15}" i
+    for (( i = 1; i <= intentos; i++ )); do
+        if (exec 3<>"/dev/tcp/${host}/${puerto}") 2>/dev/null; then
+            return 0
+        fi
+        sleep 1
+    done
+    return 1
 }
 
 # Lee los rangos de clientes que hay ahora en el override.

@@ -84,8 +84,10 @@ instalar_crossdesk() {
     # usar este servidor TURN. La release bloquea por defecto las redes privadas
     # (10/8, 172.16/12 y 192.168/16), así que en una red interna hay que
     # autorizar el rango de los clientes o el relay no funcionará.
+    # Conviene incluir la IP de la puerta de enlace (por donde entra el tráfico
+    # con NAT) y las subredes VLAN internas con clientes.
     peers=$(preguntar_rangos \
-        "Clientes autorizados a usar este TURN (uno por línea, ej. 192.168.1.0/24; línea vacía para terminar): ")
+        "Clientes autorizados a usar este TURN (uno por línea; ej. 192.168.1.0/24, la IP del router 192.168.10.10 y las VLANs internas; línea vacía para terminar): ")
 
     storage=$(preguntar_storage "datapool")
 
@@ -177,7 +179,7 @@ editar_crossdesk() {
     quitados=$(preguntar_rangos \
         "Clientes a quitar (uno por línea, ej. 192.168.1.0/24; línea vacía para terminar): ")
     agregados=$(preguntar_rangos \
-        "Clientes a agregar (uno por línea, ej. 10.0.0.0/8; línea vacía para terminar): ")
+        "Clientes a agregar (uno por línea; incluye la IP del router con NAT y las VLANs internas; línea vacía para terminar): ")
 
     if [[ -z "$quitados" && -z "$agregados" ]]; then
         echo "No hay cambios que aplicar."

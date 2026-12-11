@@ -14,12 +14,15 @@ set -euo pipefail
 CONF="${1:?falta el archivo de configuración}"
 COMUN="${2:-}"
 
+# Los archivos que se empujan al contenedor no se quedan ahí.
+trap 'rm -f /root/peers.conf /root/peers.sh /root/comun.sh' EXIT
+
 if [[ -n "$COMUN" && -f "$COMUN" ]]; then
     # shellcheck disable=SC1090
     . "$COMUN"
 fi
 
-for funcion in rango_cidr escribir_override_coturn rangs_del_override; do
+for funcion in rango_cidr escribir_override_coturn rangs_del_override esperar_puerto_tcp; do
     if ! declare -F "$funcion" >/dev/null; then
         echo "Error: no se pudo cargar la librería común (${COMUN:-no indicada})." >&2
         exit 1
@@ -100,11 +103,9 @@ if [[ -f compose.override.yaml ]]; then
     cp compose.override.yaml compose.override.yaml.bak
 fi
 
-if (( ${#resultado[@]} == 0 )); then
-    rm -f compose.override.yaml
-else
-    escribir_override_coturn "${resultado[@]}"
-fi
+# El override se genera siempre (aunque no queden rangos): el comando de
+# coturn queda siempre definido por nosotros y no por la release.
+escribir_override_coturn "${resultado[@]}"
 
 if ! docker compose config -q; then
     echo "Error: la configuración resultante no es válida; se restaura la anterior." >&2
@@ -126,5 +127,17 @@ if ! docker compose up -d --no-build; then
 fi
 
 rm -f compose.override.yaml.bak
+
+# El arranque de coturn puede fallar al enlazar (IP inexistente, puerto
+# ocupado): se le da unos segundos antes de darlo por bueno.
+sleep 3
 docker compose ps
+
+if command -v ss >/dev/null 2>&1; then
+    if ss -tulnp 2>/dev/null | grep -q ":3478 "; then
+        echo "Coturn está escuchando en el puerto 3478."
+    else
+        echo "Aviso: coturn no aparece escuchando en el puerto 3478." >&2
+    fi
+fi
 echo "Rangos de clientes autorizados: ${resultado[*]:-ninguno}"
